@@ -1,6 +1,6 @@
 import streamlit as st
 import time
-from accounts import Store,identify
+from accounts import Store,PostgresStore,identify
 
 def logout():
     st.session_state.clear()
@@ -30,7 +30,10 @@ def gate():
         cfg=st.secrets['pilot']
         if not cfg.get('enabled',False):raise PermissionError
         owner=identify(st.user.to_dict(),cfg['invited'])
-        store=Store(cfg['folder'],cfg['key'])
+        if "database_url" in cfg:
+            store=PostgresStore(cfg["database_url"],cfg["key"])
+        else:
+            store=Store(cfg["folder"],cfg["key"])
         record=store.workspace(owner)
     except PermissionError:
         st.warning('Sign-in expired or account not invited.')

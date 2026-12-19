@@ -7,3 +7,6 @@ streamlit==1.58.0
 
 Authlib==1.9.12
 cryptography==51.0.1
+
+psycopg[binary]==3.3.10
+certifi>=2025.1.31

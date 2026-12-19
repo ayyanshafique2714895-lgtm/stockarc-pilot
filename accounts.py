@@ -70,3 +70,41 @@ class Store:
     def remove_sales(self,owner):
         with self.db() as c:
             c.execute("DELETE FROM records WHERE owner=? AND field='sales'",(owner,))
+
+
+class PostgresStore(Store):
+    """Encrypted records for a dedicated PostgreSQL database."""
+    def __init__(self,dsn,key):
+        from psycopg.conninfo import conninfo_to_dict
+        import certifi
+        params=conninfo_to_dict(dsn)
+        if not all(params.get(k) for k in ('host','dbname','user','password')):
+            raise ValueError('Missing database configuration')
+        self.params={k:params[k] for k in ('host','dbname','user','password','port') if k in params}
+        self.params.update(sslmode='verify-full',sslrootcert=certifi.where(),connect_timeout=8,
+                           options='-c statement_timeout=10000',prepare_threshold=None)
+        raw=base64.b64decode(key,validate=True)
+        if len(raw)!=32:raise ValueError('Invalid key length')
+        self.cipher=AESGCM(raw)
+
+    @contextmanager
+    def db(self):
+        import psycopg
+        with psycopg.connect(**self.params) as c:
+            yield c
+
+    def put(self,owner,field,value):
+        nonce=os.urandom(12)
+        blob=nonce+self.cipher.encrypt(nonce,value,(owner+'/'+field).encode())
+        with self.db() as c:
+            c.execute('''INSERT INTO public.stockarc_records(owner,field,value) VALUES (%s,%s,%s)
+                         ON CONFLICT(owner,field) DO UPDATE SET value=EXCLUDED.value''',(owner,field,blob))
+
+    def read(self,owner):
+        with self.db() as c:
+            rows=c.execute('SELECT field,value FROM public.stockarc_records WHERE owner=%s',(owner,)).fetchall()
+        return {k:self.cipher.decrypt(v[:12],v[12:],(owner+'/'+k).encode()) for k,v in rows}
+
+    def remove_sales(self,owner):
+        with self.db() as c:
+            c.execute("DELETE FROM public.stockarc_records WHERE owner=%s AND field='sales'",(owner,))
