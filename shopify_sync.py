@@ -23,6 +23,10 @@ ORDERS = """query Sales($after:String,$query:String!) {
  }}"""
 
 
+class ImportIssue(ValueError):
+    """Only fixed, credential-free messages are safe to display."""
+
+
 def pages(call, document, field, **variables):
     after = None
     for _ in range(100):
@@ -32,25 +36,29 @@ def pages(call, document, field, **variables):
         if not info['hasNextPage']:
             return
         if not info['endCursor'] or info['endCursor'] == after:
-            raise ValueError('Invalid Shopify cursor.')
+            raise ImportIssue('Invalid Shopify cursor.')
         after = info['endCursor']
-    raise ValueError('Too many pages for this pilot.')
+    raise ImportIssue('Too many pages for this pilot.')
 
 
 def convert(call, now, include_test=False):
     catalog = {}
     for data in pages(call, CATALOG, 'productVariants'):
         if data['shop']['currencyCode'] != 'USD':
-            raise ValueError('USD stores only.')
+            raise ImportIssue('USD stores only.')
         zone = ZoneInfo(data['shop']['ianaTimezone'])
         today = now.astimezone(zone).replace(hour=0, minute=0, second=0, microsecond=0)
+        if include_test:
+            today += timedelta(days=1)
         start = today - timedelta(days=56)
         for item in data['productVariants']['nodes']:
             if item['product']['status'] != 'ACTIVE' or item['inventoryQuantity'] is None:
                 continue
             catalog[item['id']] = item
             if len(catalog) > 500:
-                raise ValueError('Too many variants.')
+                raise ImportIssue('Too many variants.')
+    if not catalog:
+        raise ImportIssue("No active variants with inventory were found.")
     def local(stamp):
         return datetime.fromisoformat(stamp.replace('Z','+00:00')).astimezone(zone)
     def utc(dt):
@@ -66,7 +74,7 @@ def convert(call, now, include_test=False):
             if order['displayFinancialStatus'] not in ('PAID','PARTIALLY_REFUNDED'):
                 continue
             if order['lineItems']['pageInfo']['hasNextPage']:
-                raise ValueError('Order exceeds the pilot line limit.')
+                raise ImportIssue('Order exceeds the pilot line limit.')
             for line in order['lineItems']['nodes']:
                 key = (line['variant'] or {}).get('id')
                 if key in catalog:
@@ -91,7 +99,7 @@ def fetch(cfg, owner):
         raise PermissionError
     host = cfg['shop']
     if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,62}\.myshopify\.com', host):
-        raise ValueError('Invalid shop.')
+        raise ImportIssue('Invalid shop.')
     with httpx.Client(base_url='https://' + host, timeout=20, follow_redirects=False) as client:
         if cfg.get('token'):
             token = cfg['token']
@@ -108,14 +116,18 @@ def fetch(cfg, owner):
             response.raise_for_status()
             body = response.json()
             if body.get('errors') or any(s.get('warnings') for s in body.get('extensions',{}).get('search',[])):
-                raise ValueError('Shopify rejected the query.')
+                stage = 'catalog' if query == CATALOG else 'orders'
+                errors = body.get('errors') or []
+                codes = {e.get('extensions', {}).get('code') for e in errors}
+                reason = next((c for c in ['ACCESS_DENIED','THROTTLED','MAX_COST_EXCEEDED','undefinedField','invalidType'] if c in codes), 'query rejected' if errors else 'search warning')
+                raise ImportIssue(f'Shopify {stage} request failed ({reason}).')
             return body['data']
         return convert(call, datetime.now(timezone.utc), cfg.get('include_test') is True)
 
 
 def panel(st, owner, store):
     with st.expander('Shopify', icon=':material/storefront:'):
-        st.caption('Read-only import · 56 complete days · USD')
+        st.caption('Read-only import · Up to 56 days · USD')
         if not owner:
             st.caption('Sign in to check your store connection.')
             return
@@ -128,13 +140,22 @@ def panel(st, owner, store):
         st.text(cfg['shop'])
         st.caption('Paid and partially refunded orders by local creation date. Active variants only. Current prices estimate revenue. Current stock is repeated across dates, with negative stock shown as zero.')
         if cfg.get('include_test'):
-            st.warning('Development mode includes test orders.')
+            st.warning('Development mode includes test orders and today’s partial sales.')
         key = ('shopify',owner,cfg['shop'])
         if st.button('Preview Shopify import'):
             st.session_state.pop(str(key), None)
             try:
                 with st.spinner('Reading Shopify…'):
                     st.session_state[str(key)] = fetch(cfg, owner)
+            except ImportIssue as exc:
+                st.error(str(exc))
+            except httpx.HTTPStatusError as exc:
+                stage = 'authentication' if exc.request.url.path.endswith('access_token') else 'data'
+                st.error(f'Shopify {stage} request returned HTTP {exc.response.status_code}.')
+            except httpx.RequestError:
+                st.error('Could not reach Shopify. Try again shortly.')
+            except ValueError:
+                st.error('No eligible rows or invalid sales values. Check the catalog and dates.')
             except Exception:
                 st.error('Import stopped. Check store access, USD currency and pilot limits (500 variants, 2,500 orders, 25 lines per order).')
         if str(key) in st.session_state:
@@ -142,6 +163,8 @@ def panel(st, owner, store):
             content, skipped = st.session_state[str(key)]
             df = pd.read_csv(io.BytesIO(content))
             st.write(f'{df.Product.nunique()} variants · {int(df.Units_Sold.sum())} units · {skipped} unmatched order lines excluded')
+            if df.Date.nunique() < 5:
+                st.info('Fewer than five sales dates. Forecasts need more history.')
             st.dataframe(df.tail(10), hide_index=True)
             if st.button('Discard preview'):
                 del st.session_state[str(key)]

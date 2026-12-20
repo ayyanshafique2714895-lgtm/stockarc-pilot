@@ -48,3 +48,12 @@ class ShopifyTest(unittest.TestCase):
             with patch('shopify_sync.datetime',wraps=datetime) as clock:
                 clock.now.return_value=self.now
                 self.assertEqual(fetch(dict(owner='A',shop='demo.myshopify.com',client_id='x',client_secret='y'),'A'),convert(self.call,self.now))
+    def test_new_development_store(self):
+        def today(q,v):
+            data=self.call(q,v)
+            if q==CATALOG:
+                data['productVariants']['nodes'][0]['createdAt']='2026-12-19T12:00:00Z'
+            return data
+        self.order.update(createdAt='2026-12-19T13:00:00Z',test=True)
+        df=read_sales(io.BytesIO(convert(today,self.now,True)[0]))
+        self.assertEqual((len(df),df.Units_Sold.sum()),(1,8))
