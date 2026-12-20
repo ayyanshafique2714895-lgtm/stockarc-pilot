@@ -81,7 +81,7 @@ with st.sidebar:
                     if st.button('Remove saved sales'):
                         store.remove_sales(owner)
                         st.rerun()
-            st.caption('Save a test CSV to replace this workspace’s current dataset. Only the six required columns are retained, encrypted at rest.')
+            st.caption('Save a CSV to replace this workspace’s current dataset. Only the six required columns are retained, encrypted at rest.')
             with st.form('import',clear_on_submit=True):
                 uploaded=st.file_uploader('Sales CSV · up to 5 MB',type='csv')
                 save=st.form_submit_button('Save and replace data')
@@ -98,9 +98,14 @@ with st.sidebar:
         else:
             st.caption('Sign in to import and save data.')
     from shopify_sync import panel as shopify_panel
-    shopify_panel(st, owner, store)
-    from shopify_sync import live_source
-    live = live_source(st, owner, store)
+    merchant = bool(owner and st.secrets.get('shopify',{}).get('owner')!=owner)
+    if merchant:
+        from merchants import merchant_source
+        live = merchant_source(st, owner, store)
+    else:
+        shopify_panel(st, owner, store)
+        from shopify_sync import live_source
+        live = live_source(st, owner, store)
 saved=record['sales'] if owner else None
 dataset = live if live is not None else saved
 data=read_sales(io.BytesIO(dataset) if dataset is not None else None)
@@ -114,10 +119,12 @@ with st.sidebar:
 
 st.html('<div class="mini"><span style="background:#103941;color:#70e6bf;padding:0 8px;border-radius:7px">◢</span> Stockarc <small>BY HADI LABS</small></div>')
 end=data.Date.max()
+if merchant and saved is None and live is None:
+    st.info('Showing sample data. Connect Shopify or upload a sales CSV in the sidebar to forecast your own inventory.')
 source='Sample data' if saved is None else 'Saved workspace data'
 if live is not None:
     source='Shopify · Live session'
-    if st.secrets['shopify'].get('include_test'):
+    if not merchant and st.secrets['shopify'].get('include_test'):
         st.warning('Development store · Test orders and partial sales for today included.')
     st.caption('Revenue uses current list prices before discounts. It does not represent payments collected.')
 st.html(f'<div class="kicker">{source} &nbsp; / &nbsp; Through {end:%b %d, %Y}</div>')

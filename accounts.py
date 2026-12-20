@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-def identify(claims, invited, now=None):
+def identify(claims, invited, now=None, *, open_signup=False):
     now=time.time() if now is None else now
     sub=claims.get('sub')
     email=claims.get('email')
@@ -13,10 +13,15 @@ def identify(claims, invited, now=None):
             or claims.get('email_verified') is not True
             or not isinstance(sub,str) or not sub.strip()
             or not isinstance(email,str) or not email.strip()
-            or email.strip().casefold() not in {s.strip().casefold() for s in invited}
+            or (not open_signup and email.strip().casefold() not in {s.strip().casefold() for s in invited})
             or type(exp) not in (float,int) or not exp>now):
         raise PermissionError('Invalid or expired invitation')
     return hashlib.sha256(('google:'+sub).encode()).hexdigest()
+
+def workspace_identity(claims,cfg):
+    if not cfg.get('enabled',False):
+        raise PermissionError
+    return identify(claims,cfg.get('invited',[]),open_signup=cfg.get('open_signup',True) is True)
 
 class Store:
     def __init__(self,folder,key):
