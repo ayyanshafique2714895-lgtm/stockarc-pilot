@@ -100,7 +100,7 @@ with st.sidebar:
     from shopify_sync import panel as shopify_panel
     shopify_panel(st, owner, store)
     from shopify_sync import live_source
-    live = live_source(st, owner)
+    live = live_source(st, owner, store)
 saved=record['sales'] if owner else None
 dataset = live if live is not None else saved
 data=read_sales(io.BytesIO(dataset) if dataset is not None else None)

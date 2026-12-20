@@ -1,5 +1,4 @@
 import pandas as pd
-import streamlit as st
 
 COLUMN_MAPPING = {
     "date": "Date",
@@ -103,6 +102,7 @@ def load_data(uploaded_file=None):
     ]
 
     if missing_columns:
+        import streamlit as st
         st.error(
             f"Missing required columns: {', '.join(missing_columns)}"
         )

@@ -144,7 +144,7 @@ def refresh_snapshot(state, key, cfg, owner, now, force=False):
     return content != previous.get('content')
 
 
-def live_source(st, owner):
+def live_source(st, owner, store):
     if not owner:
         return None
     cfg = st.secrets.get('shopify',{})
@@ -172,6 +172,21 @@ def live_source(st, owner):
             st.session_state.pop(key,None)
             st.error('Sign in again to reconnect Shopify.')
             return
+        if current.get('snapshot_key') and current['shop']=='stockarc-hadi-labs-dev.myshopify.com':
+            try:
+                from background_sync import read_snapshot
+                cached = read_snapshot(store,current)
+                if cached:
+                    stamp = datetime.fromtimestamp(cached['success'],timezone.utc)
+                    st.caption(f'Background sync · {stamp:%b %d, %H:%M UTC}')
+                    if now-cached['success'] > 10800:
+                        st.warning('Background snapshot is over three hours old.')
+                    if key not in st.session_state:
+                        st.session_state[key] = dict(cached,next=0)
+                else:
+                    st.caption('Waiting for the first background sync.')
+            except Exception:
+                st.warning('Background snapshot unavailable. Trying Shopify directly.')
         manual = st.button('Sync now')
         had_snapshot = key in st.session_state
         changed = refresh_snapshot(st.session_state,key,current,owner,now,manual)
