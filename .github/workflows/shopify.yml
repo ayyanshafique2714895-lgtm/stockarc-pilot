@@ -1,0 +1,27 @@
+name: Shopify snapshot
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: shopify-snapshot
+  cancel-in-progress: false
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install sync dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/sync"
+          "$RUNNER_TEMP/sync/bin/python" -m pip install --only-binary=:all: httpx==0.28.1 'psycopg[binary]==3.3.10' cryptography==51.0.1 pandas==3.0.3
+      - name: Refresh encrypted development snapshot
+        env:
+          STOCKARC_SYNC: ${{ secrets.STOCKARC_SYNC }}
+        run: '"$RUNNER_TEMP/sync/bin/python" background_sync.py'
