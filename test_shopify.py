@@ -57,3 +57,14 @@ class ShopifyTest(unittest.TestCase):
         self.order.update(createdAt='2026-12-19T13:00:00Z',test=True)
         df=read_sales(io.BytesIO(convert(today,self.now,True)[0]))
         self.assertEqual((len(df),df.Units_Sold.sum()),(1,8))
+
+    def test_mixed_forecast(self):
+        from shopify_sync import trial
+        import pandas as pd
+        df=pd.DataFrame(dict(Product=['board','other'],Date=['2026-12-19']*2,Units_Sold=[3,90]))
+        original=df.copy()
+        hist,future,model,error,held,baseline=trial(df,'board')
+        self.assertTrue(df.equals(original))
+        self.assertEqual((len(hist),hist.Units_Sold.iloc[-1],(hist.Source=='Synthetic').sum()),(90,3,89))
+        self.assertEqual((model,held,len(future),future.Day.iloc[0]),('Random forest',22,30,'2026-12-20'))
+        self.assertTrue((future.iloc[:,1]>=0).all() and error>=0 and baseline>=0)

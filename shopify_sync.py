@@ -165,6 +165,8 @@ def panel(st, owner, store):
             st.write(f'{df.Product.nunique()} variants · {int(df.Units_Sold.sum())} units · {skipped} unmatched order lines excluded')
             if df.Date.nunique() < 5:
                 st.info('Fewer than five sales dates. Forecasts need more history.')
+            if cfg.get('include_test') is True and cfg['shop'] == 'stockarc-hadi-labs-dev.myshopify.com':
+                show_trial(st, df)
             st.dataframe(df.tail(10), hide_index=True)
             if st.button('Discard preview'):
                 del st.session_state[str(key)]
@@ -174,3 +176,49 @@ def panel(st, owner, store):
                     store.save_sales(owner, content)
                     del st.session_state[str(key)]
                     st.rerun()
+
+
+def trial(df, product):
+    """Build a temporary 90-day scenario without writing to the store or database."""
+    import pandas as pd
+    import numpy as np
+    from planning import predict
+    actual = df.loc[df.Product == product, ['Date', 'Units_Sold']].copy()
+    actual['Date'] = pd.to_datetime(actual.Date)
+    actual = actual.groupby('Date', as_index=False).Units_Sold.sum().tail(90)
+    if actual.empty or (actual.Date.diff().dropna() != pd.Timedelta(days=1)).any():
+        raise ValueError('Expected consecutive dates')
+    actual['Source'] = 'Shopify development store'
+    n = 90 - len(actual)
+    simulated = pd.DataFrame({
+        'Date': pd.date_range(end=actual.Date.min()-pd.Timedelta(days=1), periods=n),
+        'Units_Sold': np.random.default_rng(42).poisson(2, n),
+        'Source': 'Synthetic'
+    })
+    history = pd.concat([simulated, actual], ignore_index=True)
+    future, model, error, held = predict(history, 30)
+    units = history.Units_Sold
+    baseline = (units.iloc[-held:] - units.iloc[:-held].tail(28).mean()).abs().mean()
+    return history, future, model, error, held, baseline
+
+
+def show_trial(st, df):
+    products = df.loc[df.Units_Sold > 0, 'Product'].unique()
+    if not len(products):
+        return
+    st.subheader('Development forecast test')
+    st.caption('Adds synthetic days before imported sales to reach 90 days. Simulated demand averages two units per day by design. No sales are saved.')
+    selected = st.selectbox('Test variant', products)
+    if not st.button('Test 30-day forecast'):
+        return
+    with st.spinner('Testing the random forest…'):
+        hist, future, model, error, held, baseline = trial(df, selected)
+    imported = hist[hist.Source != 'Synthetic']
+    st.text(selected)
+    st.write(f'{len(imported)} Shopify days · {int(imported.Units_Sold.sum())} imported units · {90-len(imported)} synthetic days')
+    st.write(f'{model} · {future.iloc[:,1].sum():.2f} projected units over 30 days')
+    st.write(f'{future.Day.iloc[0]} through {future.Day.iloc[-1]}')
+    st.write(f'Mean absolute error over {held} withheld days · model {error:.3f} · 28-day average {baseline:.3f} units/day')
+    st.caption('Simulation only. These errors do not measure accuracy on real merchant sales.')
+    st.line_chart(future.set_index('Day'))
+    st.download_button('Download test forecast',future.assign(Scenario='Development simulation').to_csv(index=False),'stockarc-test.csv','text/csv',on_click='ignore')
