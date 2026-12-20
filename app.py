@@ -97,7 +97,8 @@ with st.sidebar:
                     st.rerun()
         else:
             st.caption('Sign in to import and save data.')
-    st.caption("Pilot preview · No live integrations")
+    from shopify_sync import panel as shopify_panel
+    shopify_panel(st, owner, store)
 saved=record['sales'] if owner else None
 data=read_sales(io.BytesIO(saved) if saved is not None else None)
 with st.sidebar:
