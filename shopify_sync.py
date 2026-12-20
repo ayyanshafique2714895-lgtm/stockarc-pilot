@@ -125,6 +125,73 @@ def fetch(cfg, owner):
         return convert(call, datetime.now(timezone.utc), cfg.get('include_test') is True)
 
 
+def refresh_snapshot(state, key, cfg, owner, now, force=False):
+    """Replace a complete per-session snapshot only after a successful read."""
+    if not owner or cfg.get('owner') != owner:
+        raise PermissionError
+    previous = state.get(key, {})
+    if not force and now < previous.get('next',0):
+        return False
+    entry = dict(previous, next=now+60)
+    try:
+        content, skipped = fetch(cfg,owner)
+    except Exception:
+        entry['failed'] = True
+        state[key] = entry
+        return False
+    entry.update(content=content, skipped=skipped, success=now, failed=False)
+    state[key] = entry
+    return content != previous.get('content')
+
+
+def live_source(st, owner):
+    if not owner:
+        return None
+    cfg = st.secrets.get('shopify',{})
+    if cfg.get('owner') != owner:
+        return None
+    import time
+    from accounts import identify
+    key = str(('live',owner,cfg['shop'],cfg.get('include_test',False)))
+    active = st.toggle('Live Shopify dashboard', value=True, key='use_'+key)
+    if not active:
+        return None
+    st.caption('Refreshes every minute while open. Saved sales stay separate.')
+    @st.fragment(run_every=60)
+    def update():
+        now = time.time()
+        if now-st.session_state.get('activity',now)>1800:
+            st.rerun()
+        try:
+            current = st.secrets.get('shopify',{})
+            if (identify(st.user.to_dict(),st.secrets['pilot']['invited']) != owner
+                or current.get('owner') != owner or current.get('shop') != cfg['shop']
+                or not st.secrets['pilot']['enabled']):
+                raise PermissionError
+        except Exception:
+            st.session_state.pop(key,None)
+            st.error('Sign in again to reconnect Shopify.')
+            return
+        manual = st.button('Sync now')
+        had_snapshot = key in st.session_state
+        changed = refresh_snapshot(st.session_state,key,current,owner,now,manual)
+        info = st.session_state[key]
+        if info.get('failed'):
+            st.warning('Shopify refresh failed. Showing the last successful snapshot.' if 'content' in info else 'Shopify unavailable. Turn off live mode to use saved data.')
+        if 'content' in info:
+            stamp = datetime.fromtimestamp(info['success'],timezone.utc)
+            st.caption(f'Last Shopify sync · {stamp:%H:%M:%S} UTC')
+            if info['skipped']:
+                st.warning(f"{info['skipped']} unmatched order lines excluded.")
+        if changed and had_snapshot:
+            st.rerun()
+    update()
+    content = st.session_state.get(key,{}).get('content')
+    if content is None:
+        st.stop()
+    return content
+
+
 def panel(st, owner, store):
     with st.expander('Shopify', icon=':material/storefront:'):
         st.caption('Read-only import · Up to 56 days · USD')
@@ -211,11 +278,11 @@ def show_trial(st, df):
     selected = st.selectbox('Test variant', products)
     if not st.button('Test 30-day forecast'):
         return
-    with st.spinner('Testing the random forest…'):
+    with st.spinner('Testing demand forecasts…'):
         hist, future, model, error, held, baseline = trial(df, selected)
     imported = hist[hist.Source != 'Synthetic']
     st.text(selected)
-    st.write(f'{len(imported)} Shopify days · {int(imported.Units_Sold.sum())} imported units · {90-len(imported)} synthetic days')
+    st.write(f'Shopify days {len(imported)} · {int(imported.Units_Sold.sum())} imported units · {90-len(imported)} synthetic days')
     st.write(f'{model} · {future.iloc[:,1].sum():.2f} projected units over 30 days')
     st.write(f'{future.Day.iloc[0]} through {future.Day.iloc[-1]}')
     st.write(f'Mean absolute error over {held} withheld days · model {error:.3f} · 28-day average {baseline:.3f} units/day')

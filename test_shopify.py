@@ -66,5 +66,33 @@ class ShopifyTest(unittest.TestCase):
         hist,future,model,error,held,baseline=trial(df,'board')
         self.assertTrue(df.equals(original))
         self.assertEqual((len(hist),hist.Units_Sold.iloc[-1],(hist.Source=='Synthetic').sum()),(90,3,89))
-        self.assertEqual((model,held,len(future),future.Day.iloc[0]),('Random forest',22,30,'2026-12-20'))
+        self.assertEqual((held,len(future),future.Day.iloc[0]),(22,30,'2026-12-20'))
         self.assertTrue((future.iloc[:,1]>=0).all() and error>=0 and baseline>=0)
+
+    def test_snapshot_retry_and_isolation(self):
+        from shopify_sync import refresh_snapshot
+        state={'saved':b'keep'}
+        with patch('shopify_sync.fetch',side_effect=[(b'a',0),RuntimeError(),(b'b',0)]) as f:
+            def tick(now):
+                return refresh_snapshot(state,'test',{'owner':'A'},'A',now)
+            self.assertTrue(tick(1))
+            self.assertFalse(tick(25))
+            self.assertFalse(tick(61))
+            self.assertTrue(state['test']['failed'])
+            self.assertEqual(state['test']['content'],b'a')
+            self.assertTrue(tick(121))
+            self.assertEqual(state['test']['content'],b'b')
+            with self.assertRaises(PermissionError):
+                refresh_snapshot(state,'test',{'owner':'A'},'B',199)
+            self.assertEqual(f.call_count,3)
+            self.assertEqual(state['saved'],b'keep')
+
+    def test_validation_isolation(self):
+        import pandas as pd
+        df=pd.DataFrame({'Date':pd.date_range('2025-01-01',periods=56),'Units_Sold':[1,1,1,1,1,8,8]*8})
+        a=predict(df,30)
+        df.loc[42:,'Units_Sold']=1000
+        b=predict(df,30)
+        self.assertEqual(a[1],b[1])
+        self.assertLess(a[2],b[2])
+        self.assertEqual(a[3],14)

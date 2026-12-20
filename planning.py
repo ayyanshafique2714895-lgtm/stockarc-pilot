@@ -59,34 +59,64 @@ def estimate(s, dates, method):
     return np.full(len(dates), s.tail(7).mean() if method == "7-record average" else avg)
 
 
+def demand(s, dates, method):
+    if method == 'Forest and calendar blend':
+        from forecast import generate_forecast
+        data = s.reset_index().assign(Product='series')
+        forest = generate_forecast(data, 'series', len(dates)).iloc[:,1].values
+        return (forest + demand(s,dates,'Calendar regression')) / 2
+    if method == 'Calendar regression':
+        from sklearn.linear_model import Ridge
+        def features(d):
+            return np.column_stack([np.eye(7)[d.weekday], np.eye(12)[d.month-1]])
+        model = Ridge(alpha=8).fit(features(s.index),s.values)
+        return model.predict(features(dates)).clip(min=0)
+    if method == 'Recent median':
+        return np.full(len(dates), s.tail(56).median())
+    if method == 'Weekly trend':
+        recent = s.tail(7).mean()
+        change = recent - s.iloc[-14:-7].mean()
+        return np.maximum(0, recent + change * np.minimum(3, (np.arange(len(dates))+4)/7))
+    return estimate(s, dates, method)
+
+
 def predict(g, days):
+    """Choose by rolling validation before scoring on untouched recent dates."""
     s = daily(g)
-    methods = ["28-record average", "7-record average", "Weekday average"]
-    chosen, score, count = methods[0], None, 0
+    chosen, score, count = '28-record average', None, 0
     if len(s) >= 28:
         count = min(days, len(s)//4)
         train, test = s.iloc[:-count], s.iloc[-count:]
-        split = min(days, len(train)//3)
-        def error(m):
-            y = train.iloc[-split:]
-            return np.abs(estimate(train.iloc[:-split], y.index, m)-y.values).mean()
-        chosen = min(methods, key=error)
-        score = np.abs(estimate(train, test.index, chosen)-test.values).mean()
+        if days != 30:
+            methods = ["28-record average", "7-record average", "Weekday average"]
+            split = min(days, len(train)//3)
+            def error(m):
+                y = train.iloc[-split:]
+                return np.abs(estimate(train.iloc[:-split], y.index, m)-y.values).mean()
+            chosen = min(methods, key=error)
+        elif len(train) >= 90 and train.index.to_series().diff().dropna().eq(pd.Timedelta(days=1)).all():
+            chosen = 'Forest and calendar blend'
+        else:
+            width = min(days, max(2,(len(train)-14)//3))
+            methods = [chosen, 'Recent median', 'Calendar regression', 'Weekday average',
+                       '7-record average', 'Weekly trend']
+            errors = {}
+            for method in methods:
+                misses = []
+                for i in range(1,4):
+                    end = len(train)-width*(i-1)
+                    before, after = train.iloc[:end-width], train.iloc[end-width:end]
+                    misses.extend(abs(demand(before, after.index, method)-after.values))
+                errors[method] = np.mean(misses)
+            best = min(errors,key=errors.get)
+            # Avoid switching forecasts for negligible differences in validation.
+            if errors[best] < .97 * errors[chosen]:
+                chosen = best
+        score = float(np.abs(demand(train,test.index,chosen)-test.values).mean())
     dates = pd.date_range(s.index[-1], periods=days+1)[1:]
-    if days == 30 and len(s) >= 60:
-        from forecast import generate_forecast
-        def forest(history, horizon):
-            data = history.reset_index().assign(Product="series")
-            return generate_forecast(data, "series", horizon).iloc[:, 1].values
-        chosen = "Random forest"
-        score = np.abs(forest(train, count)-test.values).mean() if test.index.equals(
-            pd.date_range(train.index[-1], periods=count+1)[1:]) else None
-        values = forest(s, days)
-    else:
-        values = estimate(s, dates, chosen)
-    result = pd.DataFrame({"Day": dates.strftime("%Y-%m-%d"),
-                           "Predicted Units Sold": values.round(2)})
-    return result, chosen, score, count
+    values = demand(s, dates, chosen)
+    return pd.DataFrame({'Day':dates.strftime('%Y-%m-%d'),
+                         'Predicted Units Sold':values.round(2)}), chosen, score, count
 
 
 def plan(g, lead, safety, cycle):

@@ -99,8 +99,11 @@ with st.sidebar:
             st.caption('Sign in to import and save data.')
     from shopify_sync import panel as shopify_panel
     shopify_panel(st, owner, store)
+    from shopify_sync import live_source
+    live = live_source(st, owner)
 saved=record['sales'] if owner else None
-data=read_sales(io.BytesIO(saved) if saved is not None else None)
+dataset = live if live is not None else saved
+data=read_sales(io.BytesIO(dataset) if dataset is not None else None)
 with st.sidebar:
     cat=st.selectbox("Category",['All categories']+sorted(data.Category.unique()))
     if cat!='All categories':data=data[data.Category==cat]
@@ -112,6 +115,11 @@ with st.sidebar:
 st.html('<div class="mini"><span style="background:#103941;color:#70e6bf;padding:0 8px;border-radius:7px">◢</span> Stockarc <small>BY HADI LABS</small></div>')
 end=data.Date.max()
 source='Sample data' if saved is None else 'Saved workspace data'
+if live is not None:
+    source='Shopify · Live session'
+    if st.secrets['shopify'].get('include_test'):
+        st.warning('Development store · Test orders and partial sales for today included.')
+    st.caption('Revenue uses current list prices before discounts. It does not represent payments collected.')
 st.html(f'<div class="kicker">{source} &nbsp; / &nbsp; Through {end:%b %d, %Y}</div>')
 st.title({'Overview':'Inventory overview','Forecast':'Demand forecast','Analytics':'Sales analytics','Reports':'Report center'}.get(page,page))
 if data.duplicated(['Product','Date']).any():
