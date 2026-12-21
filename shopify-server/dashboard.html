@@ -1,0 +1,45 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stockarc · Inventory planning</title>
+<style>
+body{margin:0;background:#f2f7f6;color:#15373b;font:16px/1.55 system-ui}header{background:#103c40;color:white;padding:19px 5%;display:flex;justify-content:space-between;align-items:center}header b{font-size:24px;letter-spacing:-1px}header i{color:#78e5bd}main,footer{max-width:1000px;margin:30px auto;padding:0 5%}section,article{background:white;padding:22px;border-radius:14px;border:1px solid #dce5e6;margin:14px 0}h1,h2,p{margin:0 0 14px}h1{line-height:1.2;letter-spacing:-1px}a{color:#086459}small,label{color:#456267}input,select,button{font:inherit;border:1px solid #bdd2d0;background:white;padding:8px;border-radius:7px;max-width:100%;box-sizing:border-box}button{background:#086459;color:white;cursor:pointer;padding:9px 16px}button:hover{background:#104047}input{width:90px}label{display:grid;gap:5px;font-size:14px}form,.grid,footer{display:flex;flex-wrap:wrap;gap:12px;align-items:end}article{flex:1;min-width:113px;margin:0;padding:16px}strong{display:block;font-size:25px}.bars{display:flex;height:135px;align-items:end;gap:2px}.bars span{background:#19856e;flex:1;border-radius:3px 3px 0 0}summary{cursor:pointer;color:#086459}table{width:100%;text-align:left}td{border-bottom:1px solid #ddd}footer{padding-bottom:30px}header button{background:transparent}section{overflow-wrap:anywhere}
+</style>
+<header><b><i>◢</i> Stockarc</b>{% if shop %}<form method="post" action="/logout"><button>Sign out</button></form>{% else %}Hadi Labs{% endif %}</header>
+<main>
+{% if info %}
+<section>
+{% if info=='privacy' %}
+<h1>Privacy for the Shopify app</h1>
+<p>Hadi Labs uses Shopify product and order access to show inventory, calculate demand and suggest restock quantities. Stockarc reads variant IDs, titles, categories, prices, stock counts, dates, order status and line quantities. It checks the store domain, currency, time zone and identifier.</p>
+<p>Shopify sends staff account details during authorization. We check the staff identifier and granted permissions. We do not request shopper contact fields or use merchant data for advertising or training shared models.</p>
+<h2>Storage and deletion</h2>
+<p>Stockarc processes store data on the server for each request. This Shopify app does not save sales histories, forecasts or customer records in a database. A secure cookie identifies a session. Authorization state expires after five minutes. Store identifiers and an online token stay in server memory for up to 30 minutes, with expired entries cleared every 30 seconds. Sign out to end your session. Uninstalling revokes access and the uninstall notification clears store sessions.</p>
+<p>Shopify sends privacy requests to our server. We check their authenticity and discard the payload after processing. There are no retained shopper profiles to return or remove. Downloads remain on your device. The separate Google sign-in pilot has its own storage settings.</p>
+{% elif info=='terms' %}
+<h1>Shopify app terms</h1><p>Stockarc is a free, read-only inventory planning tool for authorized US businesses using USD. Only connect stores you are authorized to manage. You control your exports and purchasing decisions. Estimates depend on available data and may be inaccurate. No orders are placed automatically.</p>
+<p>You can stop using Stockarc by uninstalling it from Shopify. No subscription or cancellation fee applies.</p>
+{% else %}
+<h1>Stockarc support</h1><p>Open Stockarc from Shopify admin and approve product and order access. Select a variant, forecast period and delivery assumptions, then choose Update forecast. Reopen the app in Shopify when a session expires.</p>
+<p>Stockarc supports USD stores with up to 500 active variants, 2,500 orders in the import window and 25 items per order. Forecasts need five complete days. If you have trouble connecting, check your Shopify permissions and provide the date and a description of the problem. Never send credentials, tokens or customer data.</p>
+{% endif %}
+<p>For support or privacy requests, <a href="https://www.linkedin.com/in/ayyanshafique/">contact M. Ayyan Shafique at Hadi Labs</a>.</p></section>
+{% elif error %}<section><h1>Stockarc</h1><p>{{error}}</p></section>
+{% else %}
+<small>{{shop}} · Through {{summary['As of']}}</small><h1>Inventory planning</h1>
+<form action="/dashboard" method="get"><label>Product variant<select name="variant">{% for name in names %}<option value="{{name.split('#')[-1]}}" {% if name==selected %}selected{% endif %}>{{name}}</option>{% endfor %}</select></label>
+<label>Forecast<select name="days">{% for n in [7,30,90] %}<option value="{{n}}" {% if n==days %}selected{% endif %}>{{n}} days</option>{% endfor %}</select></label>
+<label>Lead days<input type="number" name="lead" value="{{lead}}" min="1" max="365"></label><label>Safety days<input type="number" name="buffer" value="{{buffer}}" min="0" max="365"></label><label>Cycle days<input type="number" name="cycle" value="{{cycle}}" min="1" max="365"></label><button>Update forecast</button>
+<section style="width:100%"><h2>{{selected}}</h2>
+<div class="grid">{% for k in ['On hand','Reorder point','Order units','Action'] %}<article><small>{{k}}</small><strong>{{summary[k]}}</strong></article>{% endfor %}</div>
+<p>Restock suggestions use recent average sales. Check supplier lead times and incoming stock before ordering.</p>
+{% if series %}<h2>{{total}} expected units in {{days}} days</h2>
+<small>{{model}}{% if error_score is not none %} · Mean absolute error {{'%.2f'|format(error_score)}} units/day over {{count}} withheld days{% endif %}</small>
+{% set top=series|map(attribute=1)|max %}<div class="bars">{% for day,value in series %}<span title="{{day}} · {{value}}" style="height:{{100*value/(top or 1)}}%"></span>{% endfor %}</div>
+<p>{{series[0][0]}} to {{series[-1][0]}}</p>
+<details><summary>Daily forecast</summary><table><tr><th>Date</th><th>Units</th></tr>{% for day,value in series %}<tr><td>{{day}}</td><td>{{value}}</td></tr>{% endfor %}</table></details>
+<button name="download" value="csv">Forecast CSV</button>
+{% else %}<p>Forecasts need at least five complete daily records for this variant.</p>{% endif %}
+<button name="download" value="pdf">Store summary PDF</button>
+</section></form>
+<p>Up to 56 complete days of paid and partially refunded orders. Test orders, canceled orders and today are excluded. Revenue estimates use current prices before discounts. Stock is current. Unmatched lines excluded: {{skipped}}.</p>
+{% endif %}
+</main><footer><a href="/support">Support</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></footer></html>
